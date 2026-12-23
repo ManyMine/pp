@@ -6,7 +6,8 @@ for block in idx.split("\n\n"):
     d = dict(l.split(": ", 1) for l in block.splitlines() if ": " in l and l[0] != " ")
     if "Package" in d: pk[d["Package"]] = d
 roots = [next(n for n in names if n in pk) for names in (
-    ("qemu-system-x86-64-headless", "qemu-system-x86_64-headless"), ("qemu-system-aarch64-headless",))]
+    ("qemu-system-x86-64-headless", "qemu-system-x86_64-headless"), ("qemu-system-aarch64-headless",), ("qemu-system-ppc-headless",),
+    ("qemu-system-i386-headless",), ("qemu-system-arm-headless",), ("qemu-system-riscv64-headless",))]
 todo, done, tmp = roots, set(), tempfile.mkdtemp()
 while todo:
     n = todo.pop()
@@ -19,7 +20,7 @@ while todo:
 usr = tmp + "/root/data/data/com.termux/files/usr/"
 os.makedirs("app/src/main/assets", exist_ok=True)
 with zipfile.ZipFile("app/src/main/assets/qemu.zip", "w", zipfile.ZIP_DEFLATED) as z:
-    for a in ("x86_64", "aarch64"):
+    for a in ("x86_64", "aarch64", "ppc", "i386", "arm", "riscv64"):
         z.write(usr + "bin/qemu-system-" + a, "bin/qemu-system-" + a)
     for sub in ("lib", "share/qemu"):
         for path, _, files in os.walk(usr + sub):
