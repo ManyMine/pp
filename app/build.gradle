@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'app.emuiso'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'app.emuiso'
+        minSdk 26
+        // 28: permite executar o QEMU a partir da pasta do app
+        targetSdk 28
+        versionCode 1
+        versionName '1.0'
+    }
+}
