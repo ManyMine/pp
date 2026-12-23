@@ -1,0 +1,149 @@
+name: Compilar Winand APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Baixar codigo (LGPL-2.1)
+        uses: actions/checkout@v4
+        with:
+          repository: brunodev85/winlator-app
+          submodules: recursive
+          lfs: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Aplicar o visual do Winand
+        run: |
+          sudo apt-get update && sudo apt-get install -y imagemagick fonts-dejavu-core
+          convert -size 432x432 xc:'#0f172a' -fill '#7c3aed' -draw 'circle 216,216 216,40' \
+            -font DejaVu-Sans-Bold -fill white -gravity center -pointsize 210 -annotate 0 W icone.png
+          cat > patch.py <<'EOF'
+          import glob, os, re
+          M = 'app/src/main'
+          def ler(p): return open(f'{M}/{p}', encoding='utf-8').read()
+          def gravar(p, s): open(f'{M}/{p}', 'w', encoding='utf-8').write(s)
+          def trocar(p, velho, novo):
+              s = ler(p)
+              assert velho in s, f'trecho nao encontrado em {p}: {velho!r}'
+              gravar(p, s.replace(velho, novo, 1))
+
+          # nome
+          for p in glob.glob(f'{M}/res/values*/strings.xml'):
+              r = os.path.relpath(p, M)
+              gravar(r, re.sub(r'(<string name="app_name">).*?(</string>)', r'\g<1>Winand\2', ler(r)))
+
+          # cores do tema escuro (padrao do app)
+          p = 'res/values/styles.xml'
+          s = ler(p)
+          ini = s.index('<style name="AppThemeDark"'); fim = s.index('</style>', ini)
+          bloco = s[ini:fim]
+          for nome, cor in dict(colorAccent='#8b5cf6', colorPrimary='#1e1b3a', colorPrimaryDark='#0b0a16',
+                  colorPrimarySurface='#0f0e1a', colorSecondarySurface='#1a1830',
+                  colorPrimaryVariant='#a78bfa', colorSecondaryVariant='#2e2a52').items():
+              bloco = re.sub(f'(<item name="{nome}">)[^<]*', rf'\g<1>{cor}', bloco)
+          gravar(p, s[:ini] + bloco + s[fim:])
+
+          # abrir direto na biblioteca de jogos
+          f = 'java/com/winlator/MainActivity.java'
+          trocar(f, 'getBoolean("show_shortcuts_first", false)', 'getBoolean("show_shortcuts_first", true)')
+
+          # card de jogo
+          os.makedirs(f'{M}/res/drawable', exist_ok=True)
+          for nome, cor in (('winand_card', '#1a1830'), ('winand_botao', '#7c3aed')):
+              gravar(f'res/drawable/{nome}.xml', f'''<shape xmlns:android="http://schemas.android.com/apk/res/android">
+              <solid android:color="{cor}"/><corners android:radius="14dp"/>
+          </shape>''')
+          gravar('res/layout/winand_game_item.xml', '''<?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="wrap_content"
+              android:layout_margin="6dp" android:padding="10dp" android:orientation="vertical"
+              android:background="@drawable/winand_card">
+              <ImageView android:id="@+id/ImageView" android:layout_width="match_parent"
+                  android:layout_height="190dp" android:scaleType="centerInside"/>
+              <TextView android:id="@+id/TVTitle" android:layout_width="match_parent"
+                  android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                  android:textColor="#ffffff" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+              <TextView android:id="@+id/TVSubtitle" android:layout_width="match_parent"
+                  android:layout_height="wrap_content" android:textColor="#a5a3c2"
+                  android:textSize="12sp" android:maxLines="1" android:ellipsize="end"/>
+              <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                  android:layout_marginTop="8dp" android:gravity="center_vertical">
+                  <TextView android:id="@+id/BTRun" android:layout_width="0dp" android:layout_weight="1"
+                      android:layout_height="42dp" android:gravity="center" android:textStyle="bold"
+                      android:textColor="#ffffff" android:background="@drawable/winand_botao"
+                      android:clickable="true" android:focusable="true"/>
+                  <ImageView android:id="@+id/BTMenu" android:layout_width="40dp" android:layout_height="40dp"
+                      android:padding="8dp" android:src="@drawable/icon_list_item_menu" android:tint="#a78bfa"/>
+              </LinearLayout>
+          </LinearLayout>
+          ''')
+
+          f = 'java/com/winlator/ShortcutsFragment.java'
+          trocar(f, 'viewStyle = ViewStyle.valueOf(preferences.getString("shortcuts_view_style", "GRID"));',
+                    'viewStyle = ViewStyle.GRID;')
+          trocar(f, 'refreshViewStyleMenuItem(menu.findItem(R.id.menu_item_view_style));',
+                    'menu.findItem(R.id.menu_item_view_style).setVisible(false);')
+          trocar(f, 'private final ImageView runButton;', 'private final TextView runButton;')
+          trocar(f, 'int resource = viewStyle == ViewStyle.LIST ? R.layout.file_list_item : R.layout.file_grid_item;',
+                    'int resource = R.layout.winand_game_item;')
+          s = ler(f)
+          s, n = re.subn(r'if \(item\.icon == null\) \{.*?else holder\.imageView\.setImageBitmap\(item\.icon\);',
+              '''android.graphics.Bitmap capa = carregarCapa(item.name);
+                      if (capa != null) holder.imageView.setImageBitmap(capa);
+                      else if (item.icon != null) holder.imageView.setImageBitmap(item.icon);
+                      else holder.imageView.setImageResource(item.file.isDirectory() ? R.drawable.container_folder : R.drawable.container_file_link);''',
+              s, flags=re.S)
+          assert n == 1
+          s, n = re.subn(r'if \(item\.file\.isDirectory\(\)\) \{\s*holder\.runButton\.setImageResource.*?else holder\.runButton\.setImageResource\(R\.drawable\.icon_run\);',
+              'holder.runButton.setText(item.file.isDirectory() ? "ABRIR" : "\\\\u25B6  JOGAR");', s, flags=re.S)
+          assert n == 1
+          gravar(f, s)
+          trocar(f, '        private void showListItemMenu(',
+          '''        private android.graphics.Bitmap carregarCapa(String nome) {
+                      File pasta = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                          android.os.Environment.DIRECTORY_DOWNLOADS), "Winand");
+                      for (String ext : new String[]{".png", ".jpg", ".jpeg"}) {
+                          File arquivo = new File(pasta, nome + ext);
+                          if (!arquivo.isFile()) continue;
+                          android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
+                          op.inJustDecodeBounds = true;
+                          android.graphics.BitmapFactory.decodeFile(arquivo.getPath(), op);
+                          op.inSampleSize = Math.max(1, Math.max(op.outWidth, op.outHeight) / 600);
+                          op.inJustDecodeBounds = false;
+                          return android.graphics.BitmapFactory.decodeFile(arquivo.getPath(), op);
+                      }
+                      return null;
+                  }
+
+                  private void showListItemMenu(''')
+
+          # icone
+          for p in glob.glob(f'{M}/res/mipmap*/ic_launcher*'):
+              os.remove(p)
+          os.makedirs(f'{M}/res/mipmap-xxxhdpi', exist_ok=True)
+          for n in ('ic_launcher', 'ic_launcher_round'):
+              os.system(f'cp icone.png {M}/res/mipmap-xxxhdpi/{n}.png')
+          print('Winand aplicado')
+          EOF
+          python3 patch.py
+
+      - name: Compilar
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winand-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
